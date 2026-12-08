@@ -15,5 +15,5 @@ and spreads across the whole board, which he found distracting.
 
 ## Where things stand
 
-Works wired. Runs on blaney-pc as the `keyripple` system service (nixos-config
+Works wired. Also lights his wired G213 (5 light sections only): the pressed key's section glows gold and fades; he knows it can't be smaller and kept it (2026-12-08). Runs on blaney-pc as the `keyripple` system service (nixos-config
 `pkgs/keyripple`), restarted along with OpenRGB.

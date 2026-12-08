@@ -26,7 +26,26 @@ from openrgb.utils import DeviceType, PacketType, RGBColor
 
 HOST = os.environ.get("KEYRIPPLE_HOST", "127.0.0.1")
 PORT = int(os.environ.get("KEYRIPPLE_PORT", "6742"))
-NAME = os.environ.get("KEYRIPPLE_DEVICE", "G915")
+# Keyboards to light, by name. The G213 only has 5 light sections, so on it the pressed
+# key's section glows gold and fades (his pick), instead of a spreading ripple.
+NAMES = [n.strip() for n in os.environ.get("KEYRIPPLE_DEVICE", "G915,G213").split(",") if n.strip()]
+
+
+def zone_of(x):
+    """G213 section for a key at column x (see POS): main block in thirds, then the
+    arrow/home cluster, then the number pad (and the media keys above it)."""
+    if x >= 18.5:
+        return "Numpad"
+    if x >= 15:
+        return "Arrow and Homekeys"
+    if x >= 9.5:
+        return "Right Area"
+    if x >= 4.5:
+        return "Middle Area"
+    return "Left Area"
+
+
+ZONES = {"Left Area", "Middle Area", "Right Area", "Arrow and Homekeys", "Numpad"}
 
 
 HOLD = float(os.environ.get("KEYRIPPLE_HOLD", "5"))  # seconds between re-taking the lights
@@ -150,7 +169,8 @@ def find_keyboards():
         # Through its Lightspeed receiver (046d:c547) the keyboard is sometimes only
         # called "Logitech USB Receiver Keyboard", depending on which driver took it.
         receiver = (d.info.vendor, d.info.product) == (0x046D, 0xC547)
-        if (NAME.lower() in d.name.lower() or receiver) and ecodes.KEY_A in keys:
+        named = any(n.lower() in d.name.lower() for n in NAMES)
+        if (named or receiver) and ecodes.KEY_A in keys:
             found[d.fd] = d
         else:
             d.close()
@@ -159,21 +179,30 @@ def find_keyboards():
 
 def main():
     client = OpenRGBClient(HOST, PORT, "keyripple")
-    devs = [d for d in client.devices if NAME.lower() in d.name.lower()
+    devs = [d for d in client.devices if any(n.lower() in d.name.lower() for n in NAMES)
             and d.type == DeviceType.KEYBOARD]
     if not devs:
-        print(f"keyripple: no {NAME} keyboard in OpenRGB", file=sys.stderr)
+        print(f"keyripple: no {"/".join(NAMES)} keyboard in OpenRGB", file=sys.stderr)
         sys.exit(1)
     rgb = []
     for dev in devs:
-        dev.set_mode("Direct")
-        # LED index -> position, for the keys we know where they are
+        # LED index -> position (x, y) for per-key boards, or section name for the G213
         pos = {}
         for i, led in enumerate(dev.leds):
             n = led.name[5:] if led.name.startswith("Key: ") else led.name
             if n in POS:
                 pos[i] = POS[n]
+            elif n in ZONES:
+                pos[i] = n
+        # OpenRGB lists the G213 twice (two drivers); only the one with named
+        # sections is used, so they don't fight over the lights.
+        if not pos:
+            continue
+        dev.set_mode("Direct")
         rgb.append((dev, pos))
+    if not rgb:
+        print("keyripple: no keyboard lights it knows", file=sys.stderr)
+        sys.exit(1)
 
     base = RGBColor(*BASE)
 
@@ -183,7 +212,13 @@ def main():
             for i in range(len(dev.leds)):
                 p = pos.get(i)
                 w = 0.0
-                if p is not None:
+                if isinstance(p, str):
+                    # A section: glow gold while a key in it was just pressed, fade out.
+                    for (x, y, t0) in ripples:
+                        a = (now - t0) / LIFE
+                        if a < 1 and zone_of(x) == p:
+                            w = max(w, (1 - a) ** 1.5)
+                elif p is not None:
                     for (x, y, t0) in ripples:
                         a = (now - t0) / LIFE
                         if a >= 1:
